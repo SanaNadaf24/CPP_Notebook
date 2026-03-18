@@ -1,0 +1,367 @@
+#include "Item.h"
+#include <iostream>
+
+long Item::idCounter = 0;
+
+Item::Item(std::string title) : id(++idCounter), title(title) {}
+
+Item::~Item() {}
+
+long Item::getId() const {
+    return id;
+}
+
+std::string Item::getTitle() const {
+    return title;
+}
+
+void Item::printItem(std::ostream& out, int indent) const {
+    for (int i = 0; i < indent; i++) {
+        out << " ";
+    }
+    out << " - " << title << std::endl;
+}
+#include "Note.h"
+#include "Topic.h"
+#include <sstream>
+
+Note::Note(std::string title) : Item(title) {}
+
+Note::~Note() {}
+
+Note* Note::setContent(std::string content) {
+    this->content = content;
+    return this;
+}
+
+std::string Note::getContent() const {
+    return content;
+}
+
+void Note::printItem(std::ostream& out, int indent) const {
+    Item::printItem(out, indent);
+
+    for (int i = 0; i < indent + 2; i++) {
+        out << " ";
+    }
+    out << content << std::endl;
+}
+
+void Note::writeCsv(std::ostream& out, const Item* parent) const {
+    out << "Note;"
+        << getId() << ";"
+        << (parent ? parent->getId() : -1) << ";"
+        << getTitle() << ";"
+        << content << std::endl;
+}
+
+bool Note::fromCsv(std::map<long, Topic*>& topics, std::string line) {
+    std::stringstream ss(line);
+    std::string type, idStr, parentIdStr, title, content;
+
+    getline(ss, type, ';');
+    if (type != "Note") return false;
+
+    getline(ss, idStr, ';');
+    getline(ss, parentIdStr, ';');
+    getline(ss, title, ';');
+    getline(ss, content);
+
+    long parentId = std::stol(parentIdStr);
+
+    Note* note = new Note(title);
+    note->setContent(content);
+
+    if (parentId != -1) {
+        topics[parentId]->add(std::unique_ptr<Item>(note));
+    }
+
+    return true;
+}
+#include "Topic.h"
+#include <sstream>
+
+Topic::Topic(std::string title) : Item(title) {}
+
+Topic::~Topic() {}
+
+void Topic::add(std::unique_ptr<Item>& item) {
+    items.push_back(std::move(item));
+}
+
+void Topic::add(std::unique_ptr<Item>&& item) {
+    items.push_back(std::move(item));
+}
+
+std::vector<const Item*> Topic::getItems() const {
+    std::vector<const Item*> result;
+    for (const auto& item : items) {
+        result.push_back(item.get());
+    }
+    return result;
+}
+
+void Topic::printItem(std::ostream& out, int indent) const {
+    Item::printItem(out, indent);
+    for (const auto& item : items) {
+        item->printItem(out, indent + 3);
+    }
+}
+
+void Topic::writeCsv(std::ostream& out, const Item* parent) const {
+    out << "Topic;"
+        << getId() << ";"
+        << (parent ? parent->getId() : -1) << ";"
+        << getTitle() << ";"
+        << std::endl;
+
+    for (const auto& item : items) {
+        item->writeCsv(out, this);
+    }
+}
+
+bool Topic::fromCsv(std::map<long, Topic*>& topics, std::string line) {
+    std::stringstream ss(line);
+    std::string type, idStr, parentIdStr, title;
+
+    getline(ss, type, ';');
+    if (type != "Topic") return false;
+
+    getline(ss, idStr, ';');
+    getline(ss, parentIdStr, ';');
+    getline(ss, title, ';');
+
+    long id = std::stol(idStr);
+    long parentId = std::stol(parentIdStr);
+
+    Topic* topic = new Topic(title);
+    topics[id] = topic;
+
+    if (parentId != -1) {
+        topics[parentId]->add(std::unique_ptr<Item>(topic));
+    }
+
+    return true;
+}
+#include "Notebook.h"
+#include <sstream>
+#include <map>
+
+Notebook::Notebook(std::string title) : Topic(title) {}
+
+Notebook::~Notebook() {}
+
+void Notebook::print(std::ostream& out) const {
+    std::string caption = "Notebook: " + getTitle();
+    out << caption << std::endl;
+    out << std::string(caption.length(), '-') << std::endl;
+
+    for (const Item* item : getItems()) {
+        item->printItem(out, 3);
+    }
+}
+
+void Notebook::print() const {
+    print(std::cout);
+}
+
+void Notebook::saveAsCsv(std::ostream& out) const {
+    writeCsv(out, nullptr);
+}
+
+Notebook* Notebook::loadFromCsv(std::istream& in) {
+    std::map<long, Topic*> topics;
+    std::string line;
+
+    while (getline(in, line)) {
+        if (!Topic::fromCsv(topics, line)) {
+            Note::fromCsv(topics, line);
+        }
+    }
+
+    // First topic is the notebook
+    auto it = topics.begin();
+    Topic* temp = it->second;
+
+    Notebook* notebook = new Notebook(temp->getTitle());
+    delete temp;
+    topics[it->first] = notebook;
+
+    return notebook;
+}
+#include <iostream>
+#include <memory>
+#include <string>
+#include <fstream>
+#include <sstream>
+
+#include "Notebook.h"
+#include "Note.h"
+
+using namespace std;
+
+/**
+ * Outputs the failedMessage on the console if condition is false.
+ *
+ * @param condition the condition
+ * @param failedMessage the message
+ */
+void assertTrue(bool condition, string failedMessage) {
+    if (!condition) {
+        cout << failedMessage << endl;
+    }
+}
+
+/**
+ * Basic tests for Note (6 points)
+ */
+void noteTests() {
+	/*
+	 * Create an instance of Note with title "Test Note" and
+	 * set content "Lorem ipsum". Assert that getting the title
+	 * and content returns the values that were set.
+	 */
+	Note *N = new Note("Test Note");
+	N->setContent("Lorem ipsum");
+	assertTrue(N->getContent() == "Lorem ipsum", "IC content of note");
+	assertTrue(N->getTitle()== "Test Note", "IC Note title");
+	// TODO
+
+    /**
+     * Assert that printing the note to a stringstream with an
+     * indent of 7 spaces produces the expected output. I.e. two
+     * lines with (remove quotes, shown only to indicate limits):
+     * "        - Test note"
+     * "          Lorem ipsum"
+     */
+	stringstream ss;
+	N->printItem(ss,7);
+	string expectednote =
+	        "        - Test Note\n"
+	        "          Lorem ipsum\n";
+
+	assertTrue(ss.str() == expectednote,"IC printitme of note");
+    // TODO
+
+    /**
+     * Create another instance of Note and assert that its id
+     * is one bigger than the id of the note created above.
+     */
+	// TODO
+	Note *N2 = new Note("Test note 2");
+	assertTrue(N2->getId()== N->getId()+1, "IC ID of note");
+
+}
+
+/**
+ * Basic tests for Topic (15 points)
+ */
+void topicTests() {
+	/*
+	 * Create an instance of Topic with title "Test Topic".
+	 * Assert that getting the title returns the value that was set
+	 * and that the topic has no items.
+	 */
+	Topic *T = new Topic("Test Topic");
+	assertTrue(T->getTitle() == "Test Topic", "IC Topic title");
+	std::vector<const Item*>testvec;
+	testvec = T->getItems();
+	assertTrue(testvec.empty()==1, "IC Topic itmes is not empty");
+
+    // TODO
+
+    /*
+     * Assert that invoking writeCsv() on the topic with no
+     * parent produces the expected output:
+     *
+     * Topic;9999;-1;Test Topic;
+     *
+     * Replace "9999" with the topic's id when invoking
+     * the assertion. (Hint: use the topic's getId() method and
+     * std::to_string to evaluate the string to compare with.)
+     */
+	stringstream ss;
+	T->writeCsv(ss,nullptr);
+
+	string ecpectedtopic = "Topic;"+ std::to_string(T->getId()) +";-1;Test Topic;\n";
+	assertTrue(ss.str() ==ecpectedtopic, "IC Topic write csv");
+    // TODO
+
+    /*
+     * Add an instance of Note to the topic (copy the code for
+     * creating the first note from the noteTests)and assert that
+     * the topic now has exactly one item. Also assert that this
+     * item is the one that was added.
+     */
+    // TODO
+
+	Note *N = new Note("Test Note");
+	N->setContent("Lorem ipsum");
+	T->add(std::unique_ptr<Note>(N));
+	std::vector<const Item*>testvec1;
+		testvec1 = T->getItems();
+		assertTrue(testvec1.size()==1, "IC Topic item does not have 1 item");
+		assertTrue(testvec1[0]->getTitle() == N->getTitle(), "IC item added");
+
+    /*
+     * Assert that invoking writeCsv() on the note produces
+     * the expected output:
+     *
+     * Note;8888;9999;Test Note;Lorem ipsum
+     *
+     * Replace "8888" and "9999" with the note's and topic's id
+     * when invoking the assertion. (Hint: again, build the
+     * string to compare with at run-time.)
+     */
+		stringstream ssnote;
+		N->writeCsv(ssnote,T);
+		string expectedN = "Note;"+ std::to_string(N->getId())+";"+std::to_string(T->getId())+";Test Note;Lorem ipsum\n";
+
+		assertTrue(ssnote.str()==expectedN, "Inocrrect note write csv");
+		// TODO
+
+}
+
+/**
+ * Basic tests for Notebook (10 points)
+ */
+void notebookTests() {
+	/*
+	 * The given code creates a Notebook with some notes and topics.
+	 * Write it to a file with saveToCsv() and then read it back
+	 * with loadFromCsv(). Use Notebook::print(ostream& out) to
+	 * assert that the restored (loaded) notebook and the original
+	 * notebook are identical.
+	 */
+	Notebook *notebook = new Notebook("Studies Notebook");
+	notebook->add(std::unique_ptr<Item>((new Note("Work consistently"))
+		->setContent("Plan ahead!")));
+	Topic* apt = new Topic("APT");
+	apt->add(std::unique_ptr<Item>((new Note("Learn C++"))
+		->setContent("Remember that this takes some time!")));
+	apt->add(std::unique_ptr<Item>(new Note("Learn about libraries")));
+	notebook->add(std::unique_ptr<Item>(apt));
+	Topic* other = new Topic("Other");
+	other->add(std::unique_ptr<Item>(new Note("Learn Something")));
+	other->add(std::unique_ptr<Item>(new Note("Learn more about something")));
+	notebook->add(std::unique_ptr<Item>(other));
+	notebook->add(std::unique_ptr<Item>(new Note("Finish the studies")));
+stringstream sscsv,ssin;
+	notebook->saveAsCsv(sscsv);
+	Notebook* loaded = notebook->loadFromCsv(ssin);
+
+	stringstream originalout,loadedout;
+	notebook->print(originalout);
+	loaded->print(loadedout);
+
+
+	assertTrue(originalout.str() == loadedout.str(), "IC notebook savetocsv");
+	// TODO
+
+}
+
+void allTests() {
+    noteTests();
+    topicTests();
+    notebookTests();
+}
